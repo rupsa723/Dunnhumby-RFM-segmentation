@@ -1,42 +1,36 @@
 # 🛒 RFM Customer Segmentation
 
-### Dunnhumby — The Complete Journey | Python · Azure SQL · Power BI
+### Dunnhumby — The Complete Journey | Python · Power BI
 
-> *"The retailer treats all 2,500 households the same. Who's worth keeping? Who's already gone? And are we wasting money on customers who'd buy anyway?"*
+> *"The retailer treats all 2,500 households the same. Who's worth keeping? Who is at risk of churning? And where do the campaigns and coupons actually go?"*
 
 ---
 
 ## The Short Version
 
-A retail grocery chain had two years of transaction data and no customer intelligence. I scored all 2,500 households on Recency, Frequency and Monetary value, split them into eight segments, and used that to test whether the promotion budget was reaching the right people.
+A grocery retailer sends the same campaigns and coupons to every household. I scored all 2,500 households on Recency, Frequency and Monetary value, split them into eight segments, and used that to see where campaigns and coupons go.
 
-It wasn't.
-
-- 🏆 **Champions are 20.5% of customers but drive 45.8% of revenue**, and the business has no way to identify them
-- ⚠️ **42.7% of households show churn signals**, worth $2.16M in revenue
-- 💸 **916 households have never received a single campaign**, while Champions get 98% coverage
-- 🎟️ **Champions absorb 60.7% of all coupon redemptions** despite shopping every 2.1 days without incentives
-
-The project was built twice. First in pandas, then rebuilt on Azure with the scoring logic moved into SQL. The second build found three data quality problems the first one had silently absorbed.
+- 🏆 **Champions are 20.4% of households and bring 45.4% of revenue**
+- ⚠️ **42.6% of households are At Risk or Lost (churn risk)**; they spent $2.14M over the two years. 174 (7.0%) have made no purchase in 90+ days
+- 💸 **916 households never received a campaign**, while 98% of Champions did
+- 🎟️ **Champions make 60.1% of all coupon redemptions**, averaging 246 baskets each over the two years. Of all targeted households, 27.4% redeemed a coupon
 
 ---
 
 ## Pipeline
 
 ```
-7 CSVs  →  ADLS Gen2  →  Azure SQL (stg → silver → gold)  →  Power BI
-                              ↑
-                    NTILE(5) quintile scoring,
-                    segment rules in T-SQL
+7 CSVs  →  Python (pandas)  →  rfm_segments.csv  →  Power BI
+           data checks,              +
+           quintile scoring,     source CSVs for
+           segment rules         transactions, campaigns, coupons
 ```
 
-| Layer | Tool | What it does |
+| Step | Tool | What it does |
 |---|---|---|
-| Prototype | Python (pandas, numpy) | EDA, `pd.qcut()` scoring, segment rules, campaign and coupon analysis |
-| Lake | ADLS Gen2 | Raw CSVs, hierarchical namespace, managed-identity access |
-| Warehouse | Azure SQL Database (serverless) | `stg` untyped landing → `silver` typed and keyed → `gold` RFM output |
-| Transform | T-SQL | `NTILE(5)` and `CASE WHEN`, running next to the data |
-| Serving | Power BI (DAX, Import mode) | 4-page dashboard, star-schema model |
+| Analysis | Python (pandas, numpy, matplotlib) | Data checks, `pd.qcut()` scoring, segment rules, campaign and coupon analysis |
+| Output | `rfm_segments.csv` | One row per household: R, F, M, score, segment, demographics |
+| Reporting | Power BI (DAX) | 4-page dashboard on the scored file and the source CSVs |
 
 Dataset: [Dunnhumby — The Complete Journey](https://www.kaggle.com/datasets/frtgnn/dunnhumby-the-complete-journey) (Kaggle, free account).
 
@@ -44,123 +38,121 @@ Dataset: [Dunnhumby — The Complete Journey](https://www.kaggle.com/datasets/fr
 
 ## 8 Customer Segments
 
-Rule-based classification over 2,595,732 transactions. Zero households fell through the rules.
+Rule-based segments over 2,595,732 transaction rows. Every household lands in one.
 
 | Segment | Households | Avg RFM Score | Revenue % | Rule |
 |---|---|---|---|---|
-| Champions | 512 | 13.84 | 45.8% | R≥4, F≥4, M≥4 |
-| At Risk | 568 | 8.38 | 18.7% | R∈[2,3], F≥2, M≥2 |
-| Loyal | 327 | 11.55 | 16.6% | F≥4, R≥3 |
-| Potential Loyalists | 302 | 9.76 | 8.3% | R≥4, F∈[2,3] |
-| Lost | 500 | 4.73 | 8.2% | R=1 |
-| One-time Buyers | 199 | 5.05 | 1.9% | R∈[2,4], F=1 |
-| Low Value | 61 | 5.43 | 0.4% | R∈[2,3], F≥2, M=1 |
-| New Customers | 31 | 7.35 | 0.2% | R=5, F=1 |
+| Champions | 509 | 13.84 | 45.4% | R≥4, F≥4, M≥4 |
+| At Risk | 565 | 8.36 | 18.4% | R∈[2,3], F≥2, M≥2 |
+| Loyal | 330 | 11.53 | 17.0% | F≥4, R≥3 |
+| Potential Loyalists | 306 | 9.81 | 8.5% | R≥4, F∈[2,3] |
+| Lost | 500 | 4.73 | 8.1% | R=1 |
+| Occasional Shoppers | 198 | 5.07 | 1.9% | R∈[2,4], F=1 |
+| Low Value | 62 | 5.45 | 0.4% | R∈[2,3], F≥2, M=1 |
+| Recent Occasional | 30 | 7.33 | 0.2% | R=5, F=1 |
 
-Quintile binning rather than fixed cutoffs, because all three distributions are heavily right-skewed. Monetary runs from $8.17 to $38,319 with a median of $2,157. Equal-width bins would have dropped roughly 90% of households into the bottom tier.
+Each score is a quintile, so every score from 1 to 5 holds exactly 500 households. All three measures are heavily skewed: spend runs from $8.17 to $38,319.79 with a median of $2,157.75, and equal-width bands would put over 90% of households in the bottom band.
+
+The notebook labels the two F = 1 segments with the usual template names, One-time Buyers and New Customers. The dashboard shows them as Occasional Shoppers and Recent Occasional, because F = 1 means the bottom fifth by number of baskets (1 to 32): Occasional Shoppers average 21 baskets, and Recent Occasional households first appear on day 85 at the median.
+
+## Churn Risk
+
+At Risk and Lost together are the churn-risk group: 1,065 households (42.6%). At Risk last bought 5 to 28 days ago, Lost 28 days or more ago. Because scores are quintiles, Lost always holds exactly 500 households.
+
+A dated measure gives a stricter count: 174 households (7.0%), all of them Lost, have made no purchase in 90+ days, and 70 none in 180+ days.
+
+I checked the recency rank against later behaviour. Scored the same way at day 500, 90.6% of the bottom recency group bought again in days 501 to 711. The rank shows who to watch; the 90-day count is the one to report as churn.
 
 ---
 
 ## Dashboard
 
-📊 **[Interactive dashboard (.pbix)](https://drive.google.com/file/d/12aVgtJ9yynjYzScM-Bt5zCM-6JYTtvea/view?usp=sharing)** — needs Power BI Desktop (free)
+📊 **[Interactive dashboard (.pbix)](DRIVE-LINK-TO-UPDATE)** — needs Power BI Desktop (free)
 📄 **PDF export** in this repo shows every page with key segment selections, no software needed
 
 ### Page 0 — How We Score Customers
 
-*RFM methodology, segment rules, score distribution, dataset bounds*
+*RFM method, segment rules, score distribution, dataset figures*
 
 ![Methodology](assets/page0_methodology.png)
 
 ### Page 1 — Executive Summary
 
-*Business scale, revenue concentration, churn exposure, customer landscape*
+*Households, revenue, churn risk, 90-day lapse, monthly revenue, revenue by segment*
 
 ![Executive Summary](assets/page1_executive.png)
 
 ### Page 2 — Segment Deep-Dive *(Champions selected)*
 
-*Demographics, department spend, RFM scores and basket behaviour. The tile slicer drives every visual on the page.*
+*Demographics, department spend, RFM scores and share of baskets for one segment at a time*
 
 ![Segment Deep-Dive](assets/page2_champions.png)
 
 ### Page 3 — Promotion Intelligence
 
-*Targeting coverage, coupon concentration, campaign type efficiency*
+*Targeting coverage, coupon redemptions, campaign types*
 
 ![Promotion Intelligence](assets/page3_promotion.png)
 
 ---
 
-## The Finding That Surprised Me
+## Champions Stand Out on Number of Baskets, Not Basket Size
 
-Champions spend **$29.28 per trip**. One-time Buyers spend **$35.95**.
+Champions spend **$29.32 per basket**, less than At Risk ($32.20), Potential Loyalists ($34.07) or Occasional Shoppers ($36.64).
 
-Champions made 246 trips over two years. One-time Buyers made one.
-
-Basket size is the wrong metric for customer value, and it's the one most retailers optimise. A One-time Buyer's "average basket" is just their single visit. Champions' value is built from visiting every 2.1 days, not from spending more each time.
+They average **246 baskets over the two years**, bought on 188 different days. Potential Loyalists average 66 baskets and Occasional Shoppers 21.
 
 ---
 
-## Where the Promotion Budget Goes
+## Where Campaigns and Coupons Go
 
-| Segment | Targeting Rate | Share of Coupon Redemptions |
-|---|---|---|
-| Champions | 98.0% | 60.7% |
-| Loyal | 93.9% | 19.3% |
-| At Risk | 69.5% | 9.3% |
-| Potential Loyalists | 59.9% | 5.7% |
-| Lost | 33.8% | 5.0% |
-| Low Value | 14.8% | 0.0% |
-| One-time Buyers | 9.5% | 0.04% |
-| New Customers | 6.5% | 0.0% |
+| Segment | Targeted | Share of coupon redemptions | Redeemed, of those targeted |
+|---|---|---|---|
+| Champions | 98.0% | 60.1% | 43.7% |
+| Loyal | 93.9% | 18.9% | 29.7% |
+| At Risk | 69.6% | 10.4% | 15.8% |
+| Potential Loyalists | 60.1% | 5.6% | 18.5% |
+| Lost | 33.4% | 5.0% | 16.2% |
+| Low Value | 14.5% | 0.0% | 0% (9 targeted) |
+| Occasional Shoppers | 10.1% | 0.04% | 5.0% (20 targeted) |
+| Recent Occasional | 6.7% | 0.0% | 0% (2 targeted) |
 
-Champions receive almost every campaign and take three in five coupons, while shopping continuously whether or not a campaign is running. At Risk, the largest segment and the one still recoverable, is reached 69.5% of the time — 173 of those households have never been sent anything.
+Champions and Loyal are almost all targeted; Lost and the three smallest segments mostly are not. Every coupon redemption comes from a household that received that campaign, so redemption is measured among targeted households: 434 of 1,584 (27.4%). On that basis Lost (16.2%) redeem about as often as At Risk (15.8%), even though only a third of Lost households were ever targeted.
 
-**The 97.9% campaign response rate is not evidence of anything.** The average campaign window is 47 days and the median household shops every 9 days. Nearly everyone transacts inside any 47-day window regardless of what was sent to them. There is no control group in this dataset, so campaign lift cannot be measured, only asserted.
+**The 97.9% campaign "response" rate says little.** It counts any purchase made during a campaign's window. The average window is 47 days, and the median household shopped on 70 of the 711 days, roughly once every 10 days. The 916 households never targeted are mostly Lost and infrequent shoppers, not a random holdout, so the effect of a campaign can't be measured.
 
-Campaign type makes it worse:
+| Type | Campaigns | Households reached | Households per campaign |
+|---|---|---|---|
+| TypeA | 5 | 60.5% | about 796 |
+| TypeB | 19 | 40.9% | about 140 |
+| TypeC | 6 | 15.9% | about 96 |
 
-| Type | Share of campaigns | Household coverage |
-|---|---|---|
-| TypeB | 63.3% | 40.9% |
-| TypeC | 20.0% | 15.9% |
-| TypeA | 16.7% | 60.5% |
-
-TypeB runs nearly four times as often as TypeA yet reaches a third fewer households. It targets the same people repeatedly instead of widening reach.
+TypeB makes up most of the campaigns, but each one is small.
 
 ---
 
 ## Recommendations
 
-1. **Cut Champion campaign spend by 30–40%.** 98% coverage for customers who visit every 2.1 days without prompting. Replace with loyalty recognition, which costs less per household.
-2. **Close the At Risk targeting gap.** 568 households, 18.7% of revenue, 30.5% never reached. Recency has slipped but frequency and spend haven't collapsed, so they're still reachable in-store.
-3. **Point coupons at Potential Loyalists.** 302 households visiting recently but infrequently, with a $33.46 basket. A coupon could build a habit there. Champions redeem without changing behaviour.
-4. **Rebalance campaign types.** TypeB's 63% share buys the worst coverage of the three. Redistributing toward TypeA's pattern would widen the funnel without more spend.
+Each of these is a test to run against a holdout group.
 
----
-
-## What the Azure Rebuild Caught
-
-Moving from pandas to a typed warehouse surfaced three things the first build had absorbed without comment. Details in [`azure/README.md`](azure/README.md).
-
-**56 rows of floating-point noise.** `BULK INSERT` aborted on `5.551115E-17` in `SALES_VALUE`. These are residuals from the source system's arithmetic, semantically zero, all on rows with zero quantity. `float64` parses exponent notation; `BULK INSERT` into a `DECIMAL` column does not. Fixed by landing staging as text and casting through `FLOAT` in the transform, so loads never fail on data quality.
-
-**5,164 duplicate coupon rows, 4.1% of the file.** `coupon.csv` has three columns and its natural key isn't unique across them, so every duplicate is a byte-identical row. The silver layer's primary key rejected them. Deduplicated with `DISTINCT`, and the gap between staging and silver row counts is now a measurable number rather than an invisible one.
-
-**A wrong measure in the original dashboard.** Checking the warehouse against the BI layer showed the coupon share visual was normalising redemption *rates* instead of counting redemptions, reporting Champions at 30% when the real figure is 60.7%. The pandas version had the same bug and nothing had caught it, because 30% looked plausible.
-
-Segment counts also shift by up to 4 households between the two implementations. `NTILE(5)` forces exactly 500 rows per bucket; `pd.qcut` keeps tied values together. Recency is heavily tied at low values (367 households at 1 day, 262 at 2), so the bucket boundary falls inside a tie group. `Lost` matches exactly at 500 in both, because it's defined as R=1 and that's a boundary `NTILE` guarantees.
+1. **Test fewer campaigns for Champions.** 98% are already targeted and they make 60.1% of coupon redemptions.
+2. **Test reaching the At Risk households no one has contacted.** At Risk is the largest segment (565 households, 18.4% of revenue), and 172 of them have never received a campaign.
+3. **Test including Lost households.** 333 of 500 were never targeted. Of those that were, 16.2% redeemed a coupon.
+4. **Test coupons on Potential Loyalists.** 306 households, last purchase 2.4 days ago on average, $34.07 basket, and 18.5% of those targeted have redeemed a coupon.
+5. **Hold out a control group** in the next campaign so its effect can be measured.
 
 ---
 
 ## Data Limitations
 
-- Demographic data covers 801 of 2,500 households (32%). Income and family-size findings are directional.
-- `DAY` is an integer 1–711. Day 1 is assumed to be 1 January 2017, the standard assumption for this dataset. Calendar labels shift if that's wrong; RFM calculations don't.
-- No campaign control group, so response rates cannot be read as causal lift.
-- RFM scores cover the full two-year window. A customer active in year 1 and gone in year 2 scores higher than their recent behaviour warrants. A rolling window would fix this.
-- One household recorded 1,300 trips over 711 days, roughly 1.8 per day. Likely a commercial account. Retained and flagged rather than silently dropped.
+- Demographics cover 801 of 2,500 households (32%), and 43% of those 801 are Champions against 20.4% overall. Income and household-size findings describe that group only.
+- `DAY` is a number from 1 to 711; Day 1 is treated as 1 January 2017. Nearly all households (2,491 of 2,500) first appear in the first four months, and the last month has 12 days, so the first and last months of the revenue trend are partial.
+- No campaign control group, so response rates can't be read as campaign effect.
+- Churn risk is a recency rank. Scored at day 500, 90.6% of the bottom recency group bought again later (see Churn Risk).
+- Segments are scored over the same 711 days in which the campaigns ran, so targeting and segment can't be separated in time.
+- Many households share a recency or basket count, and every R and F boundary falls inside a tied group. Ranking with `method='first'` splits those ties in row order, so each score holds exactly 500 households.
+- R, F and M cover the full 711 days. A household active early that later stopped can still score well on F and M.
+- One household has 1,300 baskets on 504 different days. It is kept in the analysis.
 
 ---
 
@@ -168,25 +160,14 @@ Segment counts also shift by up to 4 households between the two implementations.
 
 | Path | What it is |
 |---|---|
-| `RFM_Engine.ipynb` | Python pipeline with verification output at every stage |
-| `rfm_segments.csv` | 2,500 scored households, the pandas output |
-| `azure/README.md` | Azure architecture, service choices, what was deliberately left out |
-| `azure/sql/01_create_schema.sql` | Schemas, 15 tables, covering index |
-| `azure/sql/02_bulk_insert_staging.sql` | Managed-identity setup, seven loads, row-count checks |
-| `azure/sql/03_staging_to_silver.sql` | Casts, deduplication, key enforcement |
-| `azure/sql/04_rfm_transform.sql` | `NTILE(5)` scoring and segment rules |
-| `RFM_Customer_Segmentation.pptx` | 11-slide walkthrough: methodology, findings, limitations, recommendations |
+| `RFM_Engine.ipynb` | Python pipeline with printed checks at every stage |
+| `rfm_segments.csv` | 2,500 scored households, loaded by the dashboard |
+| `RFM_presentation.pptx` | 12-slide walkthrough: method, findings, limitations, what to test next |
 | `RFM_dashboard.pdf` | All four dashboard pages as static images |
-| [.pbix on Drive](https://drive.google.com/file/d/12aVgtJ9yynjYzScM-Bt5zCM-6JYTtvea/view?usp=sharing) | Interactive dashboard, 27 MB so hosted outside the repo |
+| [.pbix on Drive](https://drive.google.com/file/d/1AiKAsTLiY4y2Je1PcvOC1ZzofhwoyVe1/view?usp=drive_link) | Interactive dashboard, about 26 MB so hosted outside the repo |
 
 Dataset not included. Download from [Kaggle](https://www.kaggle.com/datasets/frtgnn/dunnhumby-the-complete-journey).
 
 ---
 
-## Cost
-
-The Azure build runs at $0. Azure SQL's free offer covers 100,000 vCore-seconds and 32 GB per month for the lifetime of the subscription, with overage billing disabled so the database pauses rather than charges. Storage is a few hundred MB against a 5 GB free allowance, costing roughly half a cent a month once that expires.
-
----
-
-*Python, Azure SQL and Power BI. Dataset: Dunnhumby The Complete Journey.*
+*Python and Power BI. Dataset: Dunnhumby The Complete Journey.*
